@@ -1,5 +1,6 @@
 const { jsonResponse, parseJsonBody } = require('./_shared/http');
-const { authenticatedUser, firestore, Timestamp } = require('./_shared/firebase-admin');
+const { authenticatedUser, firestore, Timestamp, authAdmin } = require('./_shared/firebase-admin');
+const { signupSummary } = require('./_shared/signup-summary');
 const { FieldPath } = require('firebase-admin/firestore');
 const STATUSES = new Set(['new', 'under_review', 'resolved']);
 const cleanId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -15,7 +16,7 @@ async function applyAction(db, actor, body, admins, suspensionEnabled) {
   const note = String(body.note || '').trim();
   if (!note || note.length > 1000) throw error(400, 'Add a review note of 1–1,000 characters.');
   if (body.action !== 'status') {
-    if (!suspensionEnabled) throw error(503, 'Suspension controls are awaiting their security update.');
+    if (!suspensionEnabled) throw error(503, 'Suspension controls are not enabled. Firebase access rules must be verified before activation.');
     if (body.confirmation !== (body.action === 'suspend' ? 'SUSPEND' : 'RESTORE')) throw error(400, 'Type the requested confirmation.');
   }
   const reportRef = db.collection('reports').doc(body.reportId);
@@ -71,6 +72,10 @@ exports.handler = async event => {
       return jsonResponse(200, { allowed, suspended: suspension.exists, suspensionEnabled: allowed && suspensionEnabled });
     }
     if (!allowed) return jsonResponse(403, { error: 'Administrator access is required.' });
+    if (event.httpMethod === 'GET' && event.queryStringParameters?.action === 'summary') {
+      try { return jsonResponse(200, await signupSummary(authAdmin())); }
+      catch (_) { return jsonResponse(503, { error: 'Signup totals are unavailable. Please retry.' }); }
+    }
     if (event.httpMethod === 'POST') {
       let body;
       try { body = parseJsonBody(event); } catch (_) { throw error(400, 'The request body is invalid.'); }

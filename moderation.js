@@ -4,6 +4,12 @@
   const list = document.getElementById('reports');
   const filter = document.getElementById('filter');
   const next = document.getElementById('next');
+  const summary = document.getElementById('summary');
+  const summaryStatus = document.getElementById('summaryStatus');
+  const summaryRefresh = document.getElementById('refreshSummary');
+  const countKeys = ['totalAccounts', 'verifiedAccounts', 'signups7Days', 'signups30Days'];
+  let summaryGeneration = 0;
+  document.getElementById('adminBuild').textContent = location.hostname.includes('deploy-preview-') ? 'Beta build UAT 87' : '';
   let generation = 0, nextPage = null, busy = false;
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -12,15 +18,34 @@
     return node;
   }
   async function api(query, body) {
+    const uid = window.ljtFirebase.currentUser()?.uid;
     const token = await window.ljtFirebase.getCurrentUserIdToken();
+    if (!uid || window.ljtFirebase.currentUser()?.uid !== uid) throw new Error('Your account changed. Sign in again.');
     const response = await fetch('/.netlify/functions/moderate-reports' + query, {
       method: body ? 'POST' : 'GET', cache: 'no-store',
       headers: { Authorization: `Bearer ${token}`, ...(body ? {'Content-Type':'application/json'} : {}) },
       ...(body ? {body:JSON.stringify(body)} : {})
     });
     const data = await response.json();
+    if (window.ljtFirebase.currentUser()?.uid !== uid) throw new Error('Your account changed. Sign in again.');
     if (!response.ok) throw new Error(data.error || 'The request failed.');
     return data;
+  }
+  async function loadSummary() {
+    const ticket = ++summaryGeneration;
+    summaryRefresh.disabled = true;
+    countKeys.forEach(key => { document.getElementById(key).textContent = '—'; });
+    summaryStatus.textContent = 'Counting registered accounts…';
+    try {
+      const data = await api('?action=summary');
+      if (ticket !== summaryGeneration) return;
+      if (!countKeys.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0) || !Number.isFinite(Date.parse(data.checkedAt))) {
+        throw new Error('Signup totals are unavailable. Please retry.');
+      }
+      countKeys.forEach(key => { document.getElementById(key).textContent = data[key].toLocaleString(); });
+      summaryStatus.textContent = 'Checked ' + new Date(data.checkedAt).toLocaleString() + '. Recent signups use rolling 7- and 30-day windows.';
+    } catch (error) { if (ticket === summaryGeneration) summaryStatus.textContent = error.message; }
+    finally { if (ticket === summaryGeneration) summaryRefresh.disabled = false; }
   }
   function reportCard(report, enabled, ticket) {
     const card = element('article');
@@ -81,6 +106,7 @@
       const data = await api(`?status=${encodeURIComponent(filter.value)}${after ? '&after=' + encodeURIComponent(after) : ''}`);
       if (ticket !== generation) return;
       document.getElementById('suspensionNotice').hidden = data.suspensionEnabled;
+      document.getElementById('suspensionHelp').hidden = !data.suspensionEnabled;
       for (const report of data.reports) list.append(reportCard(report, data.suspensionEnabled, ticket));
       nextPage = data.next; next.hidden = !nextPage;
       status.textContent = data.reports.length ? `${data.reports.length} reports on this page.` : 'No reports with this status.';
@@ -88,16 +114,21 @@
   }
   async function checkAccess() {
     const ticket = ++generation; controls.hidden = true; list.replaceChildren(); nextPage = null;
+    ++summaryGeneration; summary.hidden = true; summaryStatus.textContent = '';
+    countKeys.forEach(key => { document.getElementById(key).textContent = '—'; });
+    document.getElementById('suspensionHelp').hidden = true;
     if (!window.ljtFirebase?.currentUser()) { status.textContent = 'Sign in from the home page with your administrator account.'; return; }
     try {
       const access = await api('?action=access');
       if (ticket !== generation) return;
       if (!access.allowed) { status.textContent = 'Administrator access is required. This account has no access to reports.'; return; }
-      controls.hidden = false; await load();
+      controls.hidden = false; summary.hidden = false;
+      await Promise.all([load(), loadSummary()]);
     } catch (error) { if (ticket === generation) status.textContent = error.message; }
   }
   filter.onchange = () => load();
   document.getElementById('refresh').onclick = () => load();
+  summaryRefresh.onclick = () => loadSummary();
   next.onclick = () => { if (nextPage) load(nextPage); };
   window.addEventListener('ljt-auth-change', checkAccess);
   window.addEventListener('ljt-firebase-ready', checkAccess);

@@ -41,3 +41,33 @@ Validation: `npm run test:unit` includes authenticated photo-delivery tests. A
 signed-in beta check must still confirm a previously unavailable photo returns
 and a blocked/suspended member remains unable to fetch it. The authenticated
 endpoint uses the same configured service account/bucket as account deletion.
+
+
+## UAT 87: signup totals and suspension readiness
+
+The Home button is now **Admin Dashboard**. The dashboard displays the total
+current Firebase Authentication accounts, email-verified accounts, and signups
+in rolling 7- and 30-day windows. Owner, test, and disabled Auth accounts are
+included; deleted Auth accounts are excluded. These are not profile, activity,
+or revenue counts. Only aggregate counts and a checked timestamp leave the
+server. No emails, telephone numbers, passwords/hashes, or account IDs are
+included in this response. Every request checks the existing exact UID allowlist,
+email verification, token revocation, deletion and suspension before listing
+accounts. Responses are no-store. Pagination failures show unavailable, never a
+partial total or a false zero. The service account needs Firebase Auth user-list
+permission; do not grant hash-export permissions for this feature.
+
+Billing is outside this change. Suspension continues to use the existing saved
+report target, exact confirmation, required private reason, stale-version check,
+protected administrator check and atomic audit record. No live members are
+suspended by preparing or testing this preview. The dashboard now explains both
+enabled and disabled suspension states accurately instead of implying that an
+unidentified code update is still pending.
+
+Before enabling suspensions in any deployment, verify the actual published
+Firestore and Storage rules match the suspension protections in this repository.
+Local emulator results do not establish the deployed rule versions. Preview
+and production use the same Firebase project: use only an explicitly disposable
+reported test member for an authenticated smoke test. Enabling the preview flag
+or publishing shared rules is a separate configuration step after that evidence
+is available. Production rules/flags remain unchanged by this code change.
